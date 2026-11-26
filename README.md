@@ -62,6 +62,21 @@ Path distribution matters more than the total: 24 windows rendered through
 drawn outside the normal compositor path) fell through to `BitBlt(screen crop)`.
 Without the ladder that window would have been reported as a failure.
 
+**The same command run again twenty minutes later:**
+
+```
+windows probed: 25   captured: 24   failed: 1
+FAIL 4327498 0B  first=PrintWindow(PW_RENDERFULLCONTENT)  "AI Self-Preservation And ..."
+```
+
+That window had produced a 144-byte capture on the first pass and produced
+nothing on the second. Its size and position had not changed; its internal
+state had. This is not a regression, it is the honest result: **window capture
+is not a pure function of the window handle.** Anything that reports a stable
+success rate for this operation is measuring one moment and calling it a
+property. The ladder turns that variance into a named reason per window instead
+of a silent zero-byte result.
+
 Then the hard case, a minimised window:
 
 ```
