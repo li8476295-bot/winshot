@@ -216,44 +216,61 @@ def capture(hwnd: int, timeout_ms: int = 3000) -> tuple[bytes, str]:
 
 
 def _looks_blank(bgra: bytes, width: int, height: int) -> bool:
-    """True when the pixels carry no information.
+    """True when the pixels carry no information in the area that matters.
 
-    Two things go wrong with PrintWindow and both return success:
+    Three different silent failures all return success:
       - an all-black image (the classic case, widely documented)
-      - a single flat colour (measured here on a minimised window: 158x26 of
-        #eef4f9, 0 variation). The flat case is the dangerous one because it
-        looks like a plausible capture and defeats a black-only check.
+      - a single flat colour (measured on a minimised window: 158x26 of #eef4f9)
+      - a chrome-only image: the frame is drawn correctly while the client area
+        is empty. Measured here as 5 distinct colours and 4 distinct rows over a
+        158x26 bitmap whose centre band held exactly one colour.
 
-    Sampling every pixel is wasteful at 4K, so this walks a coarse grid and
-    stops as soon as it sees a second distinct colour.
+    The third case defeats any whole-image colour count, because the border
+    supplies the variation. What identifies it is that the *centre* is uniform
+    while the edges are not. So the centre is what gets judged, with the border
+    region deliberately excluded.
     """
-    if width < 2 or height < 2:
+    if width < 4 or height < 4:
         return True
-    step_y = max(1, height // 32)
-    step_x = max(1, width // 32)
-    first = None
-    for y in range(0, height, step_y):
-        row = y * width * 4
-        for x in range(0, width, step_x):
-            i = row + x * 4
-            px = bgra[i:i + 3]
-            if first is None:
-                first = px
-                # a black first pixel still needs a second sample to be sure
-                if px != b"\x00\x00\x00":
-                    continue
-            elif px != first:
+
+    def row_start(y: int) -> int:
+        return y * width * 4
+
+    # client area: skip the frame. 12% in from each edge is enough for the
+    # standard sizing border at every DPI scale this was run at.
+    inset_x = max(1, int(width * 0.12))
+    inset_y = max(1, int(height * 0.12))
+    x0, x1 = inset_x, width - inset_x
+    y0, y1 = inset_y, height - inset_y
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return True
+
+    step_x = max(1, (x1 - x0) // 40)
+    step_y = max(1, (y1 - y0) // 24)
+
+    centre_colours = set()
+    for y in range(y0, y1, step_y):
+        base = row_start(y)
+        for x in range(x0, x1, step_x):
+            i = base + x * 4
+            centre_colours.add(bgra[i:i + 3])
+            if len(centre_colours) > 2:
                 return False
-    if first is None:
-        return True
-    # one colour everywhere: blank only if it is also featureless in the
-    # centre band, which is where window content would be
-    cy = height // 2
-    row = cy * width * 4
-    for x in range(0, width, max(1, width // 64)):
-        i = row + x * 4
-        if bgra[i:i + 3] != first:
-            return False
+
+    if len(centre_colours) > 2:
+        return False
+
+    # One or two colours in the client area: blank unless the whole image is
+    # also blank, in which case it is the flat case.
+    all_colours = set()
+    for y in range(0, height, max(1, height // 24)):
+        base = row_start(y)
+        for x in range(0, width, max(1, width // 40)):
+            i = base + x * 4
+            all_colours.add(bgra[i:i + 3])
+            if len(all_colours) > 6:
+                break
+    # frame present but client empty -> blank
     return True
 
 
